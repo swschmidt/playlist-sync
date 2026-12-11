@@ -28,6 +28,10 @@ Remixes, covers, karaoke, sped-up and other different recordings are rejected un
 
 **Nothing is downgraded.** A video already in the YouTube playlist is kept unless a strictly higher class is found, and never replaced by a live or audio-only clip, since that changes the recording; spare daily quota goes to searching for upgrades, lowest class first. Low-confidence picks are **not** added; they're listed by `playlist-sync review` so you can pin one. Pins under `[overrides]` always win.
 
+**Videos only on YouTube.** The YouTube playlists are for watching. A class 5, 4 or 2 pick counts as a video, as does an unofficial upload whose title calls it a video; official audio, lyric videos and visualizers don't. Once a search has found no video for a song, the song comes off YouTube and stays on Spotify. It's searched again every 14 days and goes back on YouTube when a video turns up. A song still waiting for its search keeps what it has, and a video is never swapped for something that isn't one.
+
+**Each song once on Spotify.** Every run first removes later copies of a song from the Spotify playlist and keeps the earliest. "The same song" means the same track id, or the same title and first artist ignoring a featured credit or a remaster label (*Big Poppa* and *Big Poppa - 2007 Remaster*). A remix, club mix, live take or edit is a different song and is never removed as a repeat.
+
 ## Limits you inherit
 
 - **Spotify development mode** (February 2026 rules): the app owner needs Premium, and the API only returns the items of playlists you own or collaborate on.

@@ -5,8 +5,8 @@ Two rules, both optional per playlist:
 - drop_owned: a song already in another playlist you own leaves this one.
 - dedupe: each song stays once, the earliest copy.
 
-"The same song" is the same track id, or the same full title and first artist; a remix or other
-version with a different title is a different song. Spotify's remove call ignores positions and
+"The same song" is the same track id, or `matcher.song_key`: the same title and first artist,
+ignoring a featured credit and a remaster label; a remix or other version is a different song. Spotify's remove call ignores positions and
 takes out every copy of a track, so a repeated track is removed and its earliest copy re-added
 at its old place (its "added" date becomes the day of the cleanup). Every apply writes a snapshot
 of the playlist first, with each entry's position and date.
@@ -33,7 +33,7 @@ class Entry:
 
     @property
     def key(self) -> tuple[str, str]:
-        return matcher.norm(self.name), matcher.norm(self.artist)
+        return matcher.song_key(self.name, self.artist)
 
     @property
     def label(self) -> str:

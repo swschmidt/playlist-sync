@@ -45,6 +45,8 @@ def _print_report(rep: Report, dry_run: bool) -> None:
         print(f"stopped: {rep.stopped}; the next run continues")
     for e in rep.errors:
         print(f"error: {e}")
+    if rep.no_video:
+        print(f"{rep.no_video} song(s) have no video yet and stay off YouTube until one is found")
     if rep.review:
         print(f"{len(rep.review)} track(s) need review (playlist-sync review)")
 

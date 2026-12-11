@@ -196,3 +196,21 @@ def test_me_does_not_take_you_belong_with_me():
 def test_a_year_in_an_old_upload_title_is_noise():
     bliss = t("Set Adrift On Memory Bliss", "P.M. Dawn", 250)
     assert score(bliss, v("a", "PM Dawn - Set A Drift On Memory Bliss 1991", "GeeStreetRecordings", 250)) is not None
+
+
+def test_only_videos_count_for_the_youtube_playlists():
+    from playlist_sync.matcher import Match, is_video
+
+    def m(cls, title):
+        return Match("v", "high", "", 1.0, title, "C", 1.0, cls)
+
+    assert is_video(m(5, "Hot In Herre"))
+    assert is_video(m(4, "Hot In Herre (Dance Video)"))
+    assert is_video(m(2, "Hot In Herre (Live on SNL)"))
+    assert is_video(m(0, "Lil Jon - Get Low (Official Music Video)"))
+    assert not is_video(m(3, "Hot In Herre (Lyric Video)"))
+    assert not is_video(m(1, "Hot In Herre"))
+    assert not is_video(m(0, "Eurythmics - Sweet Dreams (Lyrics)"))
+    assert not is_video(m(0, "Ludacris - Move Bitch Get Out Da Way (HQ)"))
+    assert not is_video(m(0, "Song (Official Music Video Lyrics)"))
+    assert not is_video(None)

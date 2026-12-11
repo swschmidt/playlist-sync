@@ -64,6 +64,7 @@ class Report:
     adopted: int = 0
     searched: int = 0
     upgraded: int = 0
+    no_video: int = 0
     youtube_id: str | None = None
     ops: list[str] = field(default_factory=list)
     spotify_ops: list[str] = field(default_factory=list)
@@ -173,6 +174,36 @@ def _search(yt: YouTubeClient, track: Track, trusted: tuple[str, ...]) -> matche
     return matcher.best(track, list(yt.videos(ids).values()), trusted)
 
 
+def repeats(tracks: list[Track]) -> tuple[list[Track], list[tuple[int, Track, int]]]:
+    """Each song once, the earliest copy: the kept tracks in order, and (position, track, kept
+    position) for every later copy, 1-based. "The same song" is the same track id or
+    `matcher.song_key`, so a remix or other version is never a repeat."""
+    kept: list[Track] = []
+    first: dict[tuple[str, str], int] = {}
+    dupes: list[tuple[int, Track, int]] = []
+    for pos, t in enumerate(tracks, 1):
+        key = matcher.song_key(t.title, t.artists[0] if t.artists else "")
+        if key in first:
+            dupes.append((pos, t, first[key]))
+        else:
+            first[key] = pos
+            kept.append(t)
+    return kept, dupes
+
+
+def remove_repeats(sp: SpotifyClient, playlist_id: str, kept: list[Track],
+                   dupes: list[tuple[int, Track, int]]) -> None:
+    """Spotify's remove call takes out every copy of a track id, so remove each repeated id, then put
+    back the kept copy of any id that was repeated as itself, at its place (ascending, so everything
+    before it is already there)."""
+    gone = {t.id for _, t, _ in dupes}
+    for track_id in sorted(gone):
+        sp.remove_track(playlist_id, track_id)
+    for n, t in enumerate(kept):
+        if t.id in gone:
+            sp.add_track(playlist_id, t.id, n)
+
+
 def merge(tracks: list[Track], adds: dict[str, Track], keeps: set[str],
           current: list[tuple[str, str]], chosen: dict[str, str]) -> list[tuple[str, object]]:
     """Spotify order, with YouTube-only songs placed after the song they follow on YouTube.
@@ -206,6 +237,17 @@ def sync_playlist(pc: PlaylistConfig, cfg: Config, sp: SpotifyClient, yt: YouTub
     trusted = cfg.trusted_channels
     tracks = sp.playlist_tracks(pc.spotify_id)
     rep.tracks = len(tracks)
+
+    # A song on Spotify more than once keeps its earliest copy; the rest leave before anything else.
+    tracks, dupes = repeats(tracks)
+    for pos, t, at in dupes:
+        rep.spotify_ops.append(f"remove repeat {t.label} at {pos} (kept at {at})")
+    if dupes and not dry_run:
+        try:
+            remove_repeats(sp, pc.spotify_id, tracks, dupes)
+        except SpotifyError as e:
+            rep.errors.append(f"removing repeats: {e}")
+            return rep
     prior = state.data.get("synced", {}).get(pc.spotify_id, {})
     pairs: dict[str, str] = prior.get("pairs", {})
 
@@ -267,29 +309,6 @@ def sync_playlist(pc: PlaylistConfig, cfg: Config, sp: SpotifyClient, yt: YouTub
             chosen[t.id], picks[t.id] = pick.video_id, pick
             rep.adopted += pick is have
 
-    # The same song on Spotify under two track ids (single and album): one YouTube copy serves both.
-    groups: dict[tuple[str, str], list[Track]] = {}
-    for t in tracks:
-        groups.setdefault((matcher.norm(t.title), matcher.norm(t.artists[0] if t.artists else "")), []).append(t)
-    twins = [ts for ts in groups.values() if len(ts) > 1]
-    for ts in twins:
-        rep.review.append(f"- On Spotify {len(ts)} times under different track ids: {ts[0].label} "
-                          "(YouTube keeps one copy)")
-
-    def share() -> None:
-        for ts in twins:
-            pin = next((t for t in ts if t.id in pinned and t.id in chosen), None)
-            best = picks.get(pin.id) if pin else max((picks[t.id] for t in ts if t.id in picks),
-                                                     key=matcher.rank, default=None)
-            vid = chosen[pin.id] if pin else best.video_id if best else None
-            for t in ts:
-                if vid:
-                    chosen[t.id] = vid
-                    if best:
-                        picks[t.id] = best
-
-    share()
-
     # Videos nobody chose: a duplicate of a track, removed on Spotify, or new on YouTube.
     adds: dict[str, Track] = {}   # video id -> Spotify track to add
     keeps: set[str] = set()       # YouTube-only songs Spotify doesn't have
@@ -314,9 +333,6 @@ def sync_playlist(pc: PlaylistConfig, cfg: Config, sp: SpotifyClient, yt: YouTub
     # Search for tracks with nothing in the playlist, budget permitting.
     for t in tracks:
         if t.id in chosen or t.id in pinned:
-            continue
-        share()
-        if t.id in chosen:
             continue
         entry = cache.get(t.id)
         if entry and entry["status"] != "matched" and not cache.due(entry, today):
@@ -349,11 +365,17 @@ def sync_playlist(pc: PlaylistConfig, cfg: Config, sp: SpotifyClient, yt: YouTub
                 out.append(vid)
         return out
 
-    # Spare quota goes to looking for better official videos, worst class first.
+    def wants_search(t: Track) -> bool:
+        entry = cache.get(t.id) or {}
+        if not matcher.is_video(picks[t.id]):
+            # No video yet: look again every RETRY_AFTER until one turns up.
+            return entry.get("rules", 1) < RULES or "checked" not in entry or cache.due(entry, today)
+        return picks[t.id].cls < 5 and entry.get("rules", 1) < RULES
+
+    # Spare quota goes to finding videos for songs without one, then to better official videos.
     spare = yt.quota.remaining - WRITE_COST * len(diff.plan(current, desired())) - 200
-    upgradable = sorted((t for t in tracks if t.id in picks and picks[t.id].cls < 5
-                         and (cache.get(t.id) or {}).get("rules", 1) < RULES),
-                        key=lambda t: picks[t.id].cls)
+    upgradable = sorted((t for t in tracks if t.id in picks and wants_search(t)),
+                        key=lambda t: (matcher.is_video(picks[t.id]), picks[t.id].cls))
     for t in upgradable if upgrades else ():
         if spare < SEARCH_COST + 2 * WRITE_COST:
             break
@@ -364,15 +386,31 @@ def sync_playlist(pc: PlaylistConfig, cfg: Config, sp: SpotifyClient, yt: YouTub
         spare -= SEARCH_COST
         rep.searched += 1
         cache.put(t.id, match, today)
-        # Never swap in a live or audio-only clip: that changes the recording, so it isn't an upgrade
-        # even over an unofficial upload of the studio video.
-        if match.video_id and match.confidence != "low" and match.cls > picks[t.id].cls and match.cls >= MIN_UPGRADE:
+        # A video beats no video. Otherwise never swap in a live or audio-only clip: that changes the
+        # recording, so it isn't an upgrade even over an unofficial upload of the studio video; and
+        # never trade a video for something that isn't one.
+        have = picks[t.id]
+        first_video = matcher.is_video(match) and not matcher.is_video(have)
+        better = (match.cls > have.cls and match.cls >= MIN_UPGRADE
+                  and (matcher.is_video(match) or not matcher.is_video(have)))
+        if match.video_id and match.confidence != "low" and (first_video or better):
             info[match.video_id] = Video(match.video_id, match.title, match.channel)
             chosen[t.id], picks[t.id] = match.video_id, match
             rep.upgraded += 1
             spare -= 2 * WRITE_COST
-    share()
     cache.save()
+
+    # The YouTube playlists are for watching: a song whose search found no video stays off YouTube
+    # until one is found (it stays on Spotify). A song still waiting for that search keeps what it has
+    # for now, so nothing is deleted only to come back. Pins always win.
+    for t in tracks:
+        if (t.id in chosen and t.id not in pinned and not matcher.is_video(picks.get(t.id))
+                and not wants_search(t)):
+            p = picks.get(t.id)
+            rep.no_video += 1
+            rep.review.append(f"- No video yet, off YouTube until one is found: {t.label} (Spotify `{t.id}`); "
+                              f"best so far {p.tier} https://youtu.be/{p.video_id} \"{p.title}\" / {p.channel}")
+            del chosen[t.id]
 
     spotify_order = [(k, x) for k, x in sequence if k in ("track", "add")]
     for pos, (kind, x) in enumerate(spotify_order):

@@ -107,6 +107,36 @@ def core_title(title: str) -> str:
     return _SUFFIX.sub("", _BRACKETS.sub("", title)).strip() or title
 
 
+_CREDIT = re.compile(r"(?i)[\(\[]\s*(?:feat|ft|featuring|with)\b[^\)\]]*[\)\]]")
+_REMASTER = {"remaster", "remastered", "digital", "digitally"}
+
+
+def song_key(title: str, artist: str) -> tuple[str, str]:
+    """Which entries are the same song: title and first artist, ignoring a featured-artist credit and
+    a remaster label (Big Poppa / Big Poppa - 2007 Remaster). Anything else that tells versions apart
+    stays in the title, so a remix, club mix, live take or edit is a different song, never a repeat."""
+    words = norm(_CREDIT.sub(" ", title)).split()
+    near = {j for i, w in enumerate(words) if w in _REMASTER for j in (i - 1, i + 1)}
+    words = [w for i, w in enumerate(words)
+             if w not in _REMASTER and not (i in near and re.fullmatch(r"(?:19|20)\d\d", w))]
+    return " ".join(words), norm(artist)
+
+
+VIDEO_CLASSES = {5, 4, 2}  # music video, alternate video, filmed live or TV performance
+
+
+def is_video(m: "Match | None") -> bool:
+    """Whether a pick is something to watch, which is what the YouTube playlists are for: an official
+    music, alternate or performance video, or an unofficial upload whose title calls it a video.
+    Official audio, lyric videos and visualizers are not."""
+    if not m or not m.video_id:
+        return False
+    if m.cls in VIDEO_CLASSES:
+        return True
+    title = norm(m.title)
+    return m.cls == 0 and _marked(title, VIDEO_MARKERS) and not _marked(title, LYRIC_MARKERS + AUDIO_MARKERS)
+
+
 def has(text: str, phrase: str) -> bool:
     return f" {phrase} " in f" {text} "
 
