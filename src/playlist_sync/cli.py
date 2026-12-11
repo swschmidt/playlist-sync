@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -129,6 +130,14 @@ def cmd_run(args) -> int:
         return 1 if failed else 0
     except (ConfigError, spotify.SpotifyError, youtube.YouTubeError) as e:
         print(f"error: {e}")  # into the log too, where `check` reads it; main() exits 2
+        raise
+    except Exception as e:
+        # Anything else used to reach only stderr, which the scheduled task doesn't capture: the
+        # 2026-12-10 run left a header line and nothing else. Put the error and its traceback in
+        # the log (traceback indented, so `check` reports the one `error:` line), then re-raise.
+        print(f"error: crashed: {type(e).__name__}: {e}")
+        for line in traceback.format_exc().rstrip().splitlines():
+            print(f"    {line}")
         raise
     finally:
         if log:
