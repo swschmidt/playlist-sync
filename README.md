@@ -99,6 +99,7 @@ A `[[tidy]]` entry cleans up a Spotify playlist that an app keeps appending to, 
 | Path | Tracked | Contents |
 |---|---|---|
 | `config.toml` | no | playlists, pins, trusted channels |
+| `$PLAYLIST_SYNC_BACKUP_DIR/` | no | optional: `config.toml` (latest) and `config_<date>_<machine>.toml`, copied by each run when the config changed, or by `playlist-sync backup` |
 | `.state/matches.json` | no | cached track → video matches |
 | `.state/state.json` | no | playlists created by the tool; track → video pairs from the last complete run |
 | `.state/quota.json` | no | units spent today (Pacific) |

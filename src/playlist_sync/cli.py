@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import check, config, spotify, tidy, youtube
+from . import backup, check, config, spotify, tidy, youtube
 from .config import ConfigError
 from .quota import Quota
 from .sync import JsonStore, MatchCache, Report, sync_playlist
@@ -89,6 +89,29 @@ def cmd_youtube_playlists(args) -> int:
     return 0
 
 
+def _backup() -> Path | None:
+    """Copy config.toml to PLAYLIST_SYNC_BACKUP_DIR when it changed; a failure is logged, not fatal."""
+    dest = config.env("PLAYLIST_SYNC_BACKUP_DIR", required=False)
+    if not dest:
+        return None
+    try:
+        saved = backup.backup_config(config.home_dir(), Path(dest))
+    except OSError as e:
+        print(f"error: config backup to {dest}: {e}")
+        return None
+    if saved:
+        print(f"config.toml backed up to {saved}")
+    return saved
+
+
+def cmd_backup(args) -> int:
+    if not config.env("PLAYLIST_SYNC_BACKUP_DIR", required=False):
+        raise ConfigError("PLAYLIST_SYNC_BACKUP_DIR is not set (environment or ~/.env.local)")
+    if not _backup():
+        print("config.toml: backup already current")
+    return 0
+
+
 def cmd_run(args) -> int:
     cfg = config.load()
     log = None
@@ -99,6 +122,7 @@ def cmd_run(args) -> int:
         sys.stdout = _Tee(sys.__stdout__, log)
     try:
         print(f"playlist-sync {'dry run' if args.dry_run else 'run'} {datetime.now():%Y-%m-%d %H:%M}")
+        _backup()
         quota = Quota(cfg.state_dir / "quota.json", cfg.daily_budget)
         sp = spotify.SpotifyClient(config.env("PLAYLIST_SYNC_SPOTIFY_CLIENT_ID"))
         yt = youtube.YouTubeClient(youtube.credentials(cfg.google_client_file), quota, cfg.region)
@@ -224,11 +248,12 @@ def main(argv: list[str] | None = None) -> int:
     ck = sub.add_parser("check", help="what needs attention from a day's run log; prints nothing when clean")
     ck.add_argument("--date", metavar="YYYY-MM-DD", help="log date (default today)")
     sub.add_parser("status", help="quota, cache and playlist mapping")
+    sub.add_parser("backup", help="copy config.toml to PLAYLIST_SYNC_BACKUP_DIR if it changed (run also does this)")
     sub.add_parser("review", help="tracks that need a manual pick")
     args = parser.parse_args(argv)
 
     handlers = {"auth": cmd_auth, "playlists": cmd_playlists, "youtube-playlists": cmd_youtube_playlists,
-                "run": cmd_run, "tidy": cmd_tidy, "check": cmd_check, "status": cmd_status, "review": cmd_review}
+                "run": cmd_run, "tidy": cmd_tidy, "check": cmd_check, "status": cmd_status, "backup": cmd_backup, "review": cmd_review}
     try:
         return handlers[args.cmd](args)
     except (ConfigError, spotify.SpotifyError, youtube.YouTubeError) as e:

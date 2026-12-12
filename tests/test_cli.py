@@ -38,3 +38,20 @@ def test_a_crash_reaches_the_log(tmp_path, monkeypatch):
     found = check.findings(text, day)
     assert found[0] == "playlist-sync error: crashed: RuntimeError: socket closed"
     assert "didn't finish" in found[1]
+
+
+def test_config_backup_writes_only_on_change(tmp_path):
+    from datetime import datetime
+
+    from playlist_sync.backup import backup_config
+
+    home, dest = tmp_path / "home", tmp_path / "backup"
+    home.mkdir()
+    (home / "config.toml").write_text("a = 1\n", encoding="utf-8")
+    first = backup_config(home, dest, datetime(2026, 12, 10), "Shiva-11")
+    assert first.name == "config_2026-12-10_shiva-11.toml"
+    assert backup_config(home, dest, datetime(2026, 12, 11), "shiva-11") is None
+    (home / "config.toml").write_text("a = 2\n", encoding="utf-8")
+    second = backup_config(home, dest, datetime(2026, 12, 12), "shiva-11")
+    assert (dest / "config.toml").read_text(encoding="utf-8") == "a = 2\n"
+    assert first.read_text(encoding="utf-8") == "a = 1\n" and second.exists()
